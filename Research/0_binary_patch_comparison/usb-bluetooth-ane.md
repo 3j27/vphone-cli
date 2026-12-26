@@ -372,10 +372,10 @@ behind verbose. ANE0/ANE1 are level-triggered and stay asserted until the guest
 acknowledges the status register at offset `0x18a4008`, matching the RTC's
 level-hold pattern.
 
-**Kext patch script.** `scripts/ane_bringup_patch_kext.py` applies 76
+**Kext patch script.** `scripts/ane_bringup_patch_kext.py` applies 83
 instruction-word patches to the donor `AppleH16ANEInterface`, with a function
 name and rationale on every entry (DART/Exclave stubs, fixed DART page geometry,
 firmware-command wait completion and enqueue bypass, power-state flags, the
 program preProcess stack-slot normalization, and the ANE program-creation cap
-bypass). It verifies before/after words, is idempotent, and
+bypass, and the release cave for successful malformed carrier program creations). It verifies before/after words, is idempotent, and
 replaces the kext atomically via a temporary file and rename.

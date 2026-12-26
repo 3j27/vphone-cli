@@ -369,6 +369,42 @@ PATCHES = [
         0xd0b38, 0x540001e2, 0xd503201f, "ANE_DoProgramCreate (0xd0720)",
         "Replace the b.hs max-program cap branch with nop so program creation does not stop at the controller limit.",
     ),
+
+    # --- release successful malformed carrier resources (ANE_CompleteProgramCreate) --
+    # The post-store carrier path returns success from programLoadFromMachoFile,
+    # but user-space aned then fails to allocate its program_create output struct
+    # and returns code=6 without unloading.  The resource would remain in the
+    # controller map forever.  Return success from ANE_CompleteProgramCreate
+    # without creating the process object so ANE_DoProgramCreate releases the
+    # outer resource and ~ANEProgramResource removes the map entry.
+    Patch(
+        0xd0f48, 0x34000620, 0x17ff5ba0, "ANE_CompleteProgramCreate (0xd0ed8)",
+        "Branch to the release cave instead of directly entering the process-create success path.",
+    ),
+    Patch(
+        0xa7dc8, 0xf9441c00, 0x34000080, "ANEExclaveInit dead-body release cave",
+        "Cave: if programLoadFromMachoFile failed (w0!=0) preserve the original error path.",
+    ),
+    Patch(
+        0xa7dcc, 0xf940be68, 0x1400a460, "ANEExclaveInit dead-body release cave",
+        "Cave: branch to the original ANE_CompleteProgramCreate failure handler with w0 intact.",
+    ),
+    Patch(
+        0xa7dd0, 0x3946b108, 0xd503201f, "ANEExclaveInit dead-body release cave",
+        "Cave: nop padding.",
+    ),
+    Patch(
+        0xa7dd4, 0x52800029, 0xd503201f, "ANEExclaveInit dead-body release cave",
+        "Cave: nop padding.",
+    ),
+    Patch(
+        0xa7dd8, 0x0a280121, 0x52800015, "ANEExclaveInit dead-body release cave",
+        "Cave: set w21=0 so ANE_CompleteProgramCreate returns success without creating a process object.",
+    ),
+    Patch(
+        0xa7ddc, 0x97ff1ddd, 0x1400a543, "ANEExclaveInit dead-body release cave",
+        "Cave: branch to ANE_CompleteProgramCreate cleanup so the caller releases the resource.",
+    ),
 ]
 
 
