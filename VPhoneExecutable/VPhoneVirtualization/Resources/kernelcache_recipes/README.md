@@ -70,6 +70,17 @@ AudioAccessory5,1 IPSW. They are read the same way, from the IPSW in
 `cloudOSSource`, so a recipe does not depend on the build of the guest: a later
 watchOS links the kexts of the release the recipe was made for.
 
+## Provenance and attribution
+
+The donor `symbols.json.gz` maps and the Apple kexts they describe are derived
+from Apple kernelcaches and Apple KDK/IPSW builds (Apple copyright). Each device
+donor names its Apple-hosted IPSW in `cloudOSSource`; `iphone18,2_27.2.1_24B156`
+also records the IPSW, KDK and attribution in its manifest. The symbol maps are
+reverse-engineered address-to-name maps (BinDiff and function alignment), not
+Apple-supplied symbol files: they may contain synthetic or inaccurate names and
+are included only for interoperability research. Apple does not support or
+endorse this use.
+
 A new base also needs its cloudOS in `VPhoneFirmwareCatalog.researchBoardCloudOS`,
 with the guest families that have a recipe of their own. The catalog derives
 every pairing from that list, and a test compares it with these manifests.

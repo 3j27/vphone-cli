@@ -8,5 +8,12 @@
     "kdk": "KDK_27.2_24B112.kdk"
   },
   "cloudOSSource": "https://updates.cdn-apple.com/2026FallFCS/5cf23110-0e1e-4f62-aef3-746ff41c71f4/iPhone18,2_27.2.1_24B156_Restore.ipsw",
+  "provenance": {
+    "ipsw": "https://updates.cdn-apple.com/2026FallFCS/5cf23110-0e1e-4f62-aef3-746ff41c71f4/iPhone18,2_27.2.1_24B156_Restore.ipsw",
+    "kernelcache": "kernelcache.release.v54",
+    "kdk": "KDK_27.2_24B112.kdk",
+    "symbols": "symbols.json.gz is a reverse-engineered address-to-name map derived from this Apple kernelcache and the matching Apple KDK (KDK_27.2_24B112.kdk) using BinDiff and function alignment; it is not an Apple-supplied symbol file."
+  },
+  "attribution": "AppleH16ANEInterface and AppleT8150ANEHAL are Apple copyrighted binaries from Apple's iPhone18,2 iOS 27.2.1 (24B156) IPSW/KDK. The donor is used only for interoperability research; Apple does not support or endorse this use, and the reverse-engineered symbol map may contain synthetic or inaccurate names.",
   "symbols": "symbols.json.gz"
 }

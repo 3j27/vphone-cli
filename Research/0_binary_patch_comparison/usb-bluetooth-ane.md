@@ -337,3 +337,44 @@ weights; the packed weights of the host have 5.6 MB. An environment update took
 
 The live results on 2.x (iPhone18,2, 24A446, a paravirtual Neural Engine) say
 nothing about a guest of 3.x and are no longer listed here.
+
+## vPhone guest ANE bring-up (2026-12-26)
+
+The vPhone 27.2_24B119 kernelcache mix now takes `com.apple.driver.AppleH16ANEInterface`
+and `com.apple.driver.AppleT8150ANEHAL` from the new donor
+`donors/iphone18,2_27.2.1_24B156` (iPhone18,2, iOS 27.2.1 24B156). The donor is
+read from Apple's IPSW
+`https://updates.cdn-apple.com/2026FallFCS/5cf23110-0e1e-4f62-aef3-746ff41c71f4/iPhone18,2_27.2.1_24B156_Restore.ipsw`
+and extracted with `KDK_27.2_24B112.kdk`.
+
+**Provenance and attribution.** `AppleH16ANEInterface`, `AppleT8150ANEHAL` and
+the donor kernelcache are Apple copyrighted binaries. `symbols.json.gz` is a
+reverse-engineered address-to-name map produced from that kernelcache and the
+matching Apple KDK with BinDiff/function alignment; it is not an Apple-supplied
+symbol file, may contain synthetic or inaccurate names, and is used only for
+interoperability research. Apple does not support or endorse this use. The donor
+manifest records the IPSW, KDK and the same caveat.
+
+**Device tree.** `vphone_hv_boot_add_ane_node` adds a minimal `/arm-io/ane` node
+(`ane-type` 0x300, six `reg` windows, interrupts 54/55) and an
+`/arm-io/ane-exclave-proxy` node. Its `interrupt-parent` is the GIC phandle and
+missing GIC/arm-io/phandle space now fails the boot instead of silently omitting
+the property. The donor's `clock-gates`, `power-gates`, `clock-ids`, `aot-power`
+and `exclave-*` properties are deliberately not copied: the vresearch101 DT has
+no PMGR clock/power-gate devices or Exclave provider, so those phandles/indices
+would be invalid. The kext patches force the power-on state and stub the
+DART/Exclave paths instead.
+
+**MMIO and IRQ.** The virtual ANE MMIO model serves the six windows, keeps the
+firmware wake/scratch and HAL handshake stubs, validates and clears the whole
+advertised IPC region (`ipc_base` through `+0x2800`), and gates its trace output
+behind verbose. ANE0/ANE1 are level-triggered and stay asserted until the guest
+acknowledges the status register at offset `0x18a4008`, matching the RTC's
+level-hold pattern.
+
+**Kext patch script.** `scripts/ane_bringup_patch_kext.py` applies 73
+instruction-word patches to the donor `AppleH16ANEInterface`, with a function
+name and rationale on every entry (DART/Exclave stubs, fixed DART page geometry,
+firmware-command wait completion, power-state flags, and the program preProcess
+stack-slot normalization). It verifies before/after words, is idempotent, and
+replaces the kext atomically via a temporary file and rename.

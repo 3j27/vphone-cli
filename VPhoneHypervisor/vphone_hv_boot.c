@@ -1375,23 +1375,33 @@ static uint8_t *load_optional_fw(const char *const *names, size_t *sz) {
     return NULL;
 }
 
-/* Forward the System volume's root hash as iBoot does. Without it a sealed
- * volume (the Minimal preset) cannot boot: APFS refuses its live file system.
- * The hash is the `isys` payload Preboot holds, a 16-byte header whose last
- * word is the hash length, then the hash. APFS reads it from
- * /chosen/system-volume-auth-blob and mounts the root snapshot named in
- * /chosen/root-snapshot-name, which the restore names after the hash. */
-static void vphone_hv_boot_add_ane_node(vphone_dt_node_t *root) {
-    if (!root || vphone_dt_find(root, "ane")) return;
+static bool vphone_hv_boot_add_ane_node(vphone_dt_node_t *root) {
+    if (!root) return false;
+    if (vphone_dt_find(root, "ane")) return true;
     vphone_dt_node_t *armio = vphone_dt_find(root, "arm-io");
-    if (!armio) return;
+    if (!armio) {
+        fprintf(stderr, "[VMM] ANE DT: /arm-io missing\n");
+        return false;
+    }
     vphone_dt_node_t *gic = vphone_dt_find(armio, "gic");
+    if (!gic) gic = vphone_dt_find(root, "gic");
     uint32_t gic_ph = 0U, len = 0U;
     const uint8_t *gp = gic ? vphone_dt_prop(gic, "AAPL,phandle", &len) : NULL;
     if (gp && len == 4U) memcpy(&gic_ph, gp, 4U);
+    if (!gic || !gic_ph) {
+        fprintf(stderr, "[VMM] ANE DT: GIC AAPL,phandle missing\n");
+        return false;
+    }
     vphone_dt_node_t *ane = vphone_dt_add_child(armio, "ane");
-    if (!ane) return;
+    if (!ane) {
+        fprintf(stderr, "[VMM] ANE DT: cannot add /arm-io/ane\n");
+        return false;
+    }
     uint32_t ph = vphone_dt_max_phandle(root) + 1U;
+    if (!ph) {
+        fprintf(stderr, "[VMM] ANE DT: phandle space exhausted\n");
+        return false;
+    }
     vphone_dt_set_prop(ane, "AAPL,phandle", &ph, 4U);
     static const char compat[] = "ane,t8020";
     static const char dtype[] = "ane";
@@ -1399,6 +1409,11 @@ static void vphone_hv_boot_add_ane_node(vphone_dt_node_t *root) {
     vphone_dt_set_prop(ane, "device_type", dtype, sizeof(dtype));
     uint32_t ane_type = 0x300U; /* H18 / t8150 branch, Terminus ANE profile */
     vphone_dt_set_prop(ane, "ane-type", &ane_type, 4U);
+    /* The vresearch101 DT has no PMGR clock/power-gate devices or Exclave
+     * provider, so the t8150 donor's clock-gates, power-gates, clock-ids,
+     * aot-power and exclave-* properties are deliberately not copied: they
+     * would name absent phandles/indices. The kext patches force the power-on
+     * state and stub the DART/Exclave paths instead. */
     /* IOKit adds the 0x10000000 IO base to DT reg addresses; subtract it here
      * so guest IODeviceMemory maps the intended 0x30400000.. IPA windows. */
     static const struct __attribute__((packed)) { uint64_t addr, size; } regs[] = {
@@ -1412,21 +1427,34 @@ static void vphone_hv_boot_add_ane_node(vphone_dt_node_t *root) {
     vphone_dt_set_prop(ane, "reg", regs, sizeof(regs));
     uint32_t ints[4] = { VPHONE_SPI_ANE0, 0U, VPHONE_SPI_ANE1, 0U };
     vphone_dt_set_prop(ane, "interrupts", ints, sizeof(ints));
-    if (gic_ph) vphone_dt_set_prop(ane, "interrupt-parent", &gic_ph, 4U);
+    vphone_dt_set_prop(ane, "interrupt-parent", &gic_ph, 4U);
     /* Minimal ANEExclaveProxy provider so H11ANEIn's service wait returns. */
     if (!vphone_dt_find(armio, "ane-exclave-proxy")) {
         vphone_dt_node_t *proxy = vphone_dt_add_child(armio, "ane-exclave-proxy");
-        if (proxy) {
-            static const char pcompat[] = "ane,ane-exclave-proxy";
-            static const char pdtype[] = "ane";
-            vphone_dt_set_prop(proxy, "compatible", pcompat, sizeof(pcompat));
-            vphone_dt_set_prop(proxy, "device_type", pdtype, sizeof(pdtype));
-            uint32_t pph = ph + 1U;
-            vphone_dt_set_prop(proxy, "AAPL,phandle", &pph, 4U);
+        if (!proxy) {
+            fprintf(stderr, "[VMM] ANE DT: cannot add /arm-io/ane-exclave-proxy\n");
+            return false;
         }
+        static const char pcompat[] = "ane,ane-exclave-proxy";
+        static const char pdtype[] = "ane";
+        vphone_dt_set_prop(proxy, "compatible", pcompat, sizeof(pcompat));
+        vphone_dt_set_prop(proxy, "device_type", pdtype, sizeof(pdtype));
+        uint32_t pph = ph + 1U;
+        if (!pph) {
+            fprintf(stderr, "[VMM] ANE DT: phandle space exhausted\n");
+            return false;
+        }
+        vphone_dt_set_prop(proxy, "AAPL,phandle", &pph, 4U);
     }
+    return true;
 }
 
+/* Forward the System volume's root hash as iBoot does. Without it a sealed
+ * volume (the Minimal preset) cannot boot: APFS refuses its live file system.
+ * The hash is the `isys` payload Preboot holds, a 16-byte header whose last
+ * word is the hash length, then the hash. APFS reads it from
+ * /chosen/system-volume-auth-blob and mounts the root snapshot named in
+ * /chosen/root-snapshot-name, which the restore names after the hash. */
 static void forward_system_volume_root_hash(vphone_dt_node_t *chosen) {
     static const char *const k_rh_names[] = { "root_hash.raw", "root_hash.im4p", "root_hash.img4", NULL };
     static const char k_snapshot_prefix[] = "com.apple.os.update-";
@@ -2205,7 +2233,12 @@ bool vphone_hv_boot_load_direct_fw(vphone_hv_vmm_ctx_t *vctx, uint64_t *out_entr
         return false;
     }
     vphone_dt_sanitize_templates(root); vphone_dt_trim_cpus(root, vphone_hv_g_smp_cpus); vphone_dt_remove_child(root, "vram");
-    vphone_hv_boot_add_ane_node(root);
+    if (!vphone_hv_boot_add_ane_node(root)) {
+        vphone_dt_free(root);
+        malloc_zone_pressure_relief(NULL, 0);
+        vphone_hv_set_err(err_buf, err_cap, "DeviceTree ANE node setup failed");
+        return false;
+    }
     vphone_dt_node_t *chosen = vphone_dt_find(root, "chosen"), *mmap_n = vphone_dt_find(chosen, "memory-map"), *defs = vphone_dt_find(root, "defaults"), *mem_n = vphone_dt_find(root, "memory");
     uint64_t ecid = vphone_hv_g_ecid; uint32_t z32 = 0, dscl = vphone_hv_g_scale, cid = 0xfe01U, bid = 0x90U, sflag = atomic_load(&vphone_hv_g_use_sep) ? 1U : 0U;
     uint32_t security_domain = 1U; // Match the platform identity without an iBoot handoff.

@@ -226,10 +226,18 @@ extension KDKImageExport {
             guard let (from, fromOffset) = splitLocation(ref.source, allowEnd: false),
                   let (to, toOffset) = splitLocation(ref.target, allowEnd: true)
             else {
-                // Some device kernelcaches (e.g. AppleProcessorTrace in iPhone18,2 24A446)
-                // carry a reference the generic recovery cannot place in a section. The
-                // bundle is not part of any mix; leave it out of split-info instead of
-                // failing the whole donor extraction.
+                // Device donor kernelcaches (e.g. AppleProcessorTrace in the
+                // iPhone18,2 27.2.1 24B156 donor) can carry a reference the generic
+                // recovery cannot place in a section. Donor extraction tolerates and
+                // reports it; base extraction still fails loudly.
+                guard toleratesUnplacedSplitInfoReferences else {
+                    throw invalid("split-info reference outside sections: \(ref)")
+                }
+                onUnplacedSplitInfoReference?(
+                    "KDK export \(source.identifier): omitted split-info reference kind \(ref.kind) "
+                        + "0x\(String(ref.source, radix: 16)) -> 0x\(String(ref.target, radix: 16)) "
+                        + "(outside sections)"
+                )
                 continue
             }
             groups[from << 16 | to, default: [:]][toOffset, default: [:]][ref.kind, default: []].append(fromOffset)

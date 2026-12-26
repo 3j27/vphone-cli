@@ -495,7 +495,8 @@ public final class KernelCacheMixer {
 
     /// Extract natively. A kernelcache whose kexts carry no DTPlatformBuild
     /// gives KDK_<version>_.kdk; the recipe supplies the build.
-    func extract(kernelcache: URL, symbols: URL?, kdk: String, into directory: URL) throws -> URL {
+    func extract(kernelcache: URL, symbols: URL?, kdk: String, into directory: URL,
+                 toleratesUnplacedSplitInfoReferences: Bool = false) throws -> URL {
         let fm = FileManager.default
         try? fm.removeItem(at: directory)
         try fm.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -509,7 +510,8 @@ public final class KernelCacheMixer {
             try fm.removeItem(at: json)
         }
         do {
-            _ = try KDKExtraction.extract(Data(contentsOf: kernelcache, options: .mappedIfSafe), to: directory, known: known) {
+            _ = try KDKExtraction.extract(Data(contentsOf: kernelcache, options: .mappedIfSafe), to: directory, known: known,
+                                          toleratesUnplacedSplitInfoReferences: toleratesUnplacedSplitInfoReferences) {
                 messages.append($0)
             }
         } catch {
@@ -581,7 +583,7 @@ public final class KernelCacheMixer {
         log("  [kc] extracting the donor kernelcache \(donor.id)")
         let extracted = try extract(
             kernelcache: decompressed, symbols: donor.symbolsURL, kdk: donor.kernel.kdk,
-            into: directory.appending(path: "extract"),
+            into: directory.appending(path: "extract"), toleratesUnplacedSplitInfoReferences: true,
         )
         try donorKey(donor).write(to: donorMarker(donor), atomically: true, encoding: .utf8)
         return extracted

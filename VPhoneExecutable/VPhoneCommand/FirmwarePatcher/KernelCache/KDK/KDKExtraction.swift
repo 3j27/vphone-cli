@@ -10,7 +10,8 @@ enum KDKExtraction {
     static let revision = "native-kdk-1"
 
     static func extract(_ payload: Data, to parent: URL, known: [UInt64: [String]] = [:],
-                        progress: (String) -> Void = { _ in }) throws -> URL
+                        toleratesUnplacedSplitInfoReferences: Bool = false,
+                        progress: @escaping (String) -> Void = { _ in }) throws -> URL
     {
         let collection = try KDKKernelCollection(payload)
         let recovery = try KDKRecovery(collection)
@@ -77,7 +78,9 @@ enum KDKExtraction {
             }
             var writer = try KDKImageExport(collection: collection, image: image, baseAddress: base,
                                             symbols: (symbols.exports[entry.identifier] ?? []) + (symbols.imports[entry.identifier] ?? []),
-                                            references: references[entry.identifier] ?? [], addressOnlyBinds: true)
+                                            references: references[entry.identifier] ?? [], addressOnlyBinds: true,
+                                            toleratesUnplacedSplitInfoReferences: toleratesUnplacedSplitInfoReferences,
+                                            onUnplacedSplitInfoReference: progress)
             try write(writer.export(), to: output)
             progress("Exported \(entry.identifier)")
         }

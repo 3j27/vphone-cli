@@ -55,6 +55,11 @@ struct KDKImageExport {
     /// Original PAC fields, bits 32...50; no next/bind/auth bits.
     var auths: [UInt64: UInt64] = [:]
     let baseAddress: UInt64
+    /// Device donor kernelcaches can contain a stray reference outside any
+    /// section. Donor extraction may omit and report it from split-info; base
+    /// extraction still fails loudly.
+    let toleratesUnplacedSplitInfoReferences: Bool
+    var onUnplacedSplitInfoReference: ((String) -> Void)?
     var packed: Bool {
         !references.isEmpty
     }
@@ -68,7 +73,9 @@ struct KDKImageExport {
     }
 
     init(collection: KDKKernelCollection, image: KDKImage, baseAddress: UInt64,
-         symbols: [KDKSymbol], references: [KDKReference], addressOnlyBinds: Bool) throws
+         symbols: [KDKSymbol], references: [KDKReference], addressOnlyBinds: Bool,
+         toleratesUnplacedSplitInfoReferences: Bool = false,
+         onUnplacedSplitInfoReference: ((String) -> Void)? = nil) throws
     {
         guard image.header.cpuType == 0x0100_000C else {
             throw PatcherError.invalidFormat("native KDK writer requires ARM64")
@@ -81,6 +88,8 @@ struct KDKImageExport {
         self.baseAddress = baseAddress
         self.symbols = symbols
         self.references = references
+        self.toleratesUnplacedSplitInfoReferences = toleratesUnplacedSplitInfoReferences
+        self.onUnplacedSplitInfoReference = onUnplacedSplitInfoReference
         header = image.header
     }
 
