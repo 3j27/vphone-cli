@@ -54,6 +54,22 @@
 #define VPHONE_SPI_AVP_RTC      51U
 #define VPHONE_SPI_SEP_RX       52U
 #define VPHONE_SPI_SEP_TX       53U
+#define VPHONE_SPI_ANE0         54U
+#define VPHONE_SPI_ANE1         55U
+
+/* Virtual ANE windows (inside the 0x30000000 pmap-io range) */
+#define VPHONE_ANE_WIN0_BASE    0x30400000ULL
+#define VPHONE_ANE_WIN0_SIZE    0x2000000ULL
+#define VPHONE_ANE_WIN1_BASE    0x32400000ULL
+#define VPHONE_ANE_WIN1_SIZE    0x18000ULL
+#define VPHONE_ANE_WIN2_BASE    0x32420000ULL
+#define VPHONE_ANE_WIN2_SIZE    0x4000ULL
+#define VPHONE_ANE_WIN3_BASE    0x32440000ULL
+#define VPHONE_ANE_WIN3_SIZE    0x40000ULL
+#define VPHONE_ANE_WIN4_BASE    0x32480000ULL
+#define VPHONE_ANE_WIN4_SIZE    0xff4000ULL
+#define VPHONE_ANE_WIN5_BASE    0x33480000ULL
+#define VPHONE_ANE_WIN5_SIZE    0x4000ULL
 
 typedef void (*vphone_spi_fn)(uint32_t spi_intid, bool level, void *ctx);
 typedef void (*vphone_msi_fn)(uint64_t msi_addr, uint32_t msi_data, uint32_t fallback_spi, void *ctx);
@@ -191,6 +207,8 @@ uint32_t vphone_fw_find_saved_q0(const uint8_t *kc_rx, size_t kc_rx_sz);
 vphone_dt_node_t *vphone_dt_parse(const uint8_t *buf, size_t len);
 void              vphone_dt_free(vphone_dt_node_t *root);
 vphone_dt_node_t *vphone_dt_find(vphone_dt_node_t *node, const char *name);
+vphone_dt_node_t *vphone_dt_add_child(vphone_dt_node_t *parent, const char *name);
+uint32_t          vphone_dt_max_phandle(const vphone_dt_node_t *node);
 void              vphone_dt_set_prop(vphone_dt_node_t *node, const char *name, const void *val, uint32_t len);
 uint32_t          vphone_dt_prop_len(const vphone_dt_node_t *node, const char *name);
 const uint8_t    *vphone_dt_prop(const vphone_dt_node_t *node, const char *name, uint32_t *len);

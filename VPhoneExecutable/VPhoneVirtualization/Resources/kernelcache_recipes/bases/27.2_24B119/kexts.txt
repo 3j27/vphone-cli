@@ -25,6 +25,7 @@ com.apple.driver.AppleEmbeddedUSBHost
 com.apple.driver.AppleFirmwareKit
 com.apple.driver.AppleFirmwareUpdateKext
 com.apple.driver.AppleGameControllerPersonality
+com.apple.driver.AppleH16ANEInterface
 com.apple.driver.AppleHIDKeyboard
 com.apple.driver.AppleHIDKeyboardEmbedded
 com.apple.driver.AppleIISController
@@ -52,6 +53,7 @@ com.apple.driver.AppleSPU
 com.apple.driver.AppleSamsungSerial
 com.apple.driver.AppleSerialShim
 com.apple.driver.AppleStorageDrivers
+com.apple.driver.AppleT8150ANEHAL
 com.apple.driver.AppleTopCaseDriverV2
 com.apple.driver.AppleTopCaseHIDEventDriver
 com.apple.driver.AppleTypeCPhy

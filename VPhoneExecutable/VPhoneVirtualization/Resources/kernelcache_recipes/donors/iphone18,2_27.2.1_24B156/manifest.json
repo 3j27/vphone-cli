@@ -1,0 +1,12 @@
+{
+  "id": "iphone18,2_27.2.1_24B156",
+  "description": "iPhone18,2 (iPhone 17 Pro Max, t8150/H18) iOS 27.2.1 24B156 (kernel 27.2 24B112): AppleH16ANEInterface and AppleT8150ANEHAL for vPhone ANE bring-up",
+  "kernel": {
+    "file": "kernelcache.release.v54",
+    "sha256": "d793e8d5d75f95263d6900b5c10eb16f9edf2ebc8bc7ddb5fcbae966dea1ed7b",
+    "decompressedSHA256": "f6f31ac427bed2cdcf1353a6d84e3c2897354a86b2cc708f0e330a99be9a5939",
+    "kdk": "KDK_27.2_24B112.kdk"
+  },
+  "cloudOSSource": "https://updates.cdn-apple.com/2026FallFCS/5cf23110-0e1e-4f62-aef3-746ff41c71f4/iPhone18,2_27.2.1_24B156_Restore.ipsw",
+  "symbols": "symbols.json.gz"
+}

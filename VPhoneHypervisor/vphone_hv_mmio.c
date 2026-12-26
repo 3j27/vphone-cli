@@ -22,7 +22,185 @@ static uint32_t pl_id_read(uint32_t id0, uint32_t id2, uint64_t off) {
     return (idx == 0U) ? id0 : (idx == 2U) ? id2 : tail[idx - 1U];
 }
 
+/* ---------- Virtual ANE skeleton (Stage 2) ---------- */
+typedef struct { uint64_t off; uint32_t val; bool used; } ane_reg_t;
+static struct {
+    pthread_mutex_t lock;
+    uint64_t r_cnt, w_cnt;
+    ane_reg_t regs[1024];
+    bool trace;
+    bool redirect_scratch;
+    uint32_t fake_scratch0, fake_scratch1;
+    uint8_t redirect_seen;
+} g_ane = { .lock = PTHREAD_MUTEX_INITIALIZER, .trace = true };
+
+static bool ane_ipa_to_off(uint64_t ipa, uint64_t *off) {
+    if (ipa >= VPHONE_ANE_WIN0_BASE && ipa < VPHONE_ANE_WIN0_BASE + VPHONE_ANE_WIN0_SIZE) {
+        *off = ipa - VPHONE_ANE_WIN0_BASE; return true;
+    }
+    if (ipa >= VPHONE_ANE_WIN1_BASE && ipa < VPHONE_ANE_WIN1_BASE + VPHONE_ANE_WIN1_SIZE) {
+        *off = 0x2000000ULL + (ipa - VPHONE_ANE_WIN1_BASE); return true;
+    }
+    if (ipa >= VPHONE_ANE_WIN2_BASE && ipa < VPHONE_ANE_WIN2_BASE + VPHONE_ANE_WIN2_SIZE) {
+        *off = 0x2018000ULL + (ipa - VPHONE_ANE_WIN2_BASE); return true;
+    }
+    if (ipa >= VPHONE_ANE_WIN3_BASE && ipa < VPHONE_ANE_WIN3_BASE + VPHONE_ANE_WIN3_SIZE) {
+        *off = 0x201c000ULL + (ipa - VPHONE_ANE_WIN3_BASE); return true;
+    }
+    if (ipa >= VPHONE_ANE_WIN4_BASE && ipa < VPHONE_ANE_WIN4_BASE + VPHONE_ANE_WIN4_SIZE) {
+        *off = 0x205c000ULL + (ipa - VPHONE_ANE_WIN4_BASE); return true;
+    }
+    if (ipa >= VPHONE_ANE_WIN5_BASE && ipa < VPHONE_ANE_WIN5_BASE + VPHONE_ANE_WIN5_SIZE) {
+        *off = 0x3050000ULL + (ipa - VPHONE_ANE_WIN5_BASE); return true;
+    }
+    return false;
+}
+
+static ane_reg_t *ane_slot_locked(uint64_t off, bool create) {
+    uint64_t key = off >> 2;
+    uint32_t h = (uint32_t)((key * 2654435761ULL) >> 22) & 1023U;
+    for (uint32_t i = 0; i < 1024U; i++) {
+        ane_reg_t *r = &g_ane.regs[(h + i) & 1023U];
+        if (!r->used) { if (!create) return NULL; r->used = true; r->off = key << 2; r->val = 0U; return r; }
+        if (r->off == (key << 2)) return r;
+    }
+    return NULL;
+}
+
+static uint64_t ane_mmio_read(uint64_t ipa, uint32_t sz) {
+    uint64_t off = 0;
+    if (!ane_ipa_to_off(ipa, &off)) return 0;
+    if (!g_ane.trace && vphone_hv_g_verbose) g_ane.trace = true;
+    pthread_mutex_lock(&g_ane.lock);
+    g_ane.r_cnt++;
+    ane_reg_t *r = ane_slot_locked(off, false);
+    uint64_t v = r ? r->val : 0ULL;
+    /* Stage 3 ANE wake stub: rANE_SCRATCH7 (0x1880040) is written by the
+       first ANECPU with 0x08042006 once firmware is awake.  ANE_Init polls
+       this register (expected 0x8042006) before setting up IPC channels. */
+    if (off == 0x1880040ULL) v = 0x08042006ULL;
+    /* Scratch3 doorbell: ANE_Init writes 0x08042006 to 0x1880030 and waits
+       for hardware to clear it before creating the IPC channels. */
+    if (off == 0x1880030ULL) v = 0ULL;
+    /* Firmware boot response address redirect: the driver reads scratch1
+       (high) then scratch0 (low) after the boot command; point it at the
+       IPC buffer channel table written by the stub. */
+    if (g_ane.redirect_scratch && off == 0x1880024ULL) {
+        v = g_ane.fake_scratch0;
+        g_ane.redirect_seen |= 1U;
+    } else if (g_ane.redirect_scratch && off == 0x1880028ULL) {
+        v = g_ane.fake_scratch1;
+        g_ane.redirect_seen |= 2U;
+    }
+    if (g_ane.redirect_scratch && g_ane.redirect_seen == 3U) {
+        g_ane.redirect_scratch = false;
+        g_ane.redirect_seen = 0;
+    }
+    if (g_ane.trace && g_ane.r_cnt <= 100000U)
+        fprintf(stderr, "[ANE] R ipa=0x%llx off=0x%llx sz=%u -> 0x%llx\n", ipa, off, sz, v);
+    pthread_mutex_unlock(&g_ane.lock);
+    return v;
+}
+
+static void ane_irq_pulse(void) {
+    hv_gic_set_spi(VPHONE_SPI_ANE0, true);
+    hv_gic_set_spi(VPHONE_SPI_ANE1, true);
+    vphone_hv_vcpu_notify_irq();
+    hv_gic_set_spi(VPHONE_SPI_ANE0, false);
+    hv_gic_set_spi(VPHONE_SPI_ANE1, false);
+}
+
+
+static uint64_t ane_fill_channel_table(uint64_t desc_gpa) {
+    static const char *names[8] = {
+        "SHAREDMALLOC", "TERMINAL", "BUF_H2T", "BUF_T2H",
+        "IO", "IO_T2H", "DEBUG", "DATA_CHAIN_H2T"
+    };
+    uint8_t *desc = vphone_hv_gpa_to_host(desc_gpa, 0x40ULL);
+    if (!desc) return 0;
+    uint64_t fw_base = 0, ipc_base = 0;
+    uint32_t fw_size = 0;
+    memcpy(&fw_base, desc + 0x00, 8);
+    memcpy(&ipc_base, desc + 0x08, 8);
+    memcpy(&fw_size, desc + 0x10, 4);
+    fprintf(stderr, "[ANE] channel desc at 0x%llx: fw_base=0x%llx ipc_base=0x%llx fw_size=0x%x\n",
+            (unsigned long long)desc_gpa, (unsigned long long)fw_base,
+            (unsigned long long)ipc_base, fw_size);
+    if (!vphone_hv_valid_dram(ipc_base, 0x800ULL)) return 0;
+    uint8_t *base = vphone_hv_gpa_to_host(ipc_base, 0x800ULL);
+    if (!base) return 0;
+    memset(base, 0, 0x800U);
+    for (unsigned i = 0; i < 8U; i++) {
+        uint8_t *e = base + (size_t)i * 0x100U;
+        strncpy((char *)e, names[i], 0x1fU);
+        uint32_t type = 0U;
+        uint32_t bit = i;
+        uint32_t size = 0x10U;
+        uint64_t addr = ipc_base + 0x800ULL + (uint64_t)i * 0x400ULL;
+        memcpy(e + 0x40, &type, 4);
+        memcpy(e + 0x44, &bit, 4);
+        memcpy(e + 0x48, &size, 4);
+        memcpy(e + 0x50, &addr, 8);
+    }
+    fprintf(stderr, "[ANE] populated IPC channel table at ipc_base=0x%llx (desc 0x%llx)\n",
+            (unsigned long long)ipc_base, (unsigned long long)desc_gpa);
+    return ipc_base;
+}
+
+static void ane_mmio_write(uint64_t ipa, uint32_t sz, uint64_t val) {
+    uint64_t off = 0;
+    if (!ane_ipa_to_off(ipa, &off)) return;
+    if (!g_ane.trace && vphone_hv_g_verbose) g_ane.trace = true;
+    pthread_mutex_lock(&g_ane.lock);
+    g_ane.w_cnt++;
+    ane_reg_t *r = ane_slot_locked(off, true);
+    if (r) {
+        if (sz >= 4U) r->val = (uint32_t)val;
+        else {
+            uint32_t sh = (uint32_t)(off & 3ULL) * 8U;
+            uint32_t mask = (1U << (sz * 8U)) - 1U;
+            r->val = (r->val & ~(mask << sh)) | (((uint32_t)val & mask) << sh);
+        }
+    }
+    /* Stage 3 HAL handshake: command register 0x18a4000 latches its low two
+       bits into status register 0x18a4008 (ANEHWDevice::Validate). */
+    if (off == 0x18a4000ULL) {
+        ane_reg_t *st = ane_slot_locked(0x18a4008ULL, true);
+        if (st) st->val = (st->val & ~3U) | ((uint32_t)val & 3U);
+    }
+    /* Stage 3 ANECPU boot stub: releasing ANECPU reset (scratch6=1) makes
+       the boot ROM publish IPC channel count/queue size in scratch0/1. */
+    if (off == 0x188003cULL && (val & 1ULL)) {
+        ane_reg_t *s0 = ane_slot_locked(0x1880024ULL, true);
+        ane_reg_t *s1 = ane_slot_locked(0x1880028ULL, true);
+        if (s0) s0->val = 8U;
+        if (s1) s1->val = 0xfffU;
+        fprintf(stderr, "[ANE] ANECPU boot stub: IPC channels=8 queue=0x1000\n");
+    }
+    /* Firmware boot command (scratch7=0xf7fbdff9): the ANECPU firmware would
+       write the IPC channel config table at the address in scratch0/1. */
+    if (off == 0x1880040ULL && (uint32_t)val == 0xf7fbdff9U) {
+        ane_reg_t *s0 = ane_slot_locked(0x1880024ULL, false);
+        ane_reg_t *s1 = ane_slot_locked(0x1880028ULL, false);
+        uint64_t gpa = ((uint64_t)(s1 ? s1->val : 0U) << 32) | (uint64_t)(s0 ? s0->val : 0U);
+        uint64_t ipc_base = ane_fill_channel_table(gpa);
+        if (ipc_base) {
+            g_ane.fake_scratch0 = (uint32_t)ipc_base;
+            g_ane.fake_scratch1 = (uint32_t)(ipc_base >> 32);
+            g_ane.redirect_seen = 0;
+            g_ane.redirect_scratch = true;
+        }
+    }
+    if (g_ane.trace && g_ane.w_cnt <= 100000U)
+        fprintf(stderr, "[ANE] W ipa=0x%llx off=0x%llx sz=%u val=0x%llx\n", ipa, off, sz, val);
+    bool pulse = (off == 0x18a4000ULL) || (off == 0x40ULL && (val & 1ULL));
+    pthread_mutex_unlock(&g_ane.lock);
+    if (pulse) ane_irq_pulse();
+}
+
 static uint64_t mmio_read(const vphone_hv_vmm_ctx_t *vctx, uint64_t ipa, uint32_t sz) {
+    uint64_t ane_off_tmp = 0;
+    if (ane_ipa_to_off(ipa, &ane_off_tmp)) return ane_mmio_read(ipa, sz);
     if (ipa >= VPHONE_SEP_MBOX_BASE && ipa < VPHONE_SEP_MBOX_BASE + 0x1000ULL) {
         if (vphone_hv_g_sep) { vphone_sep_ensure_started(vctx); return vphone_sep_mmio_read(vphone_hv_g_sep, ipa, sz); }
         return 0;
@@ -89,6 +267,8 @@ static uint64_t mmio_read(const vphone_hv_vmm_ctx_t *vctx, uint64_t ipa, uint32_
 }
 
 static void mmio_write(const vphone_hv_vmm_ctx_t *vctx, uint64_t ipa, uint32_t sz, uint64_t val, uint64_t pc, uint32_t cpu_id) {
+    uint64_t ane_off_tmp = 0;
+    if (ane_ipa_to_off(ipa, &ane_off_tmp)) { ane_mmio_write(ipa, sz, val); return; }
     if (ipa >= VPHONE_SEP_MBOX_BASE && ipa < VPHONE_SEP_MBOX_BASE + 0x1000ULL) {
         if (vphone_hv_g_sep) { vphone_sep_ensure_started(vctx); vphone_sep_mmio_write(vphone_hv_g_sep, ipa, sz, val);
             if ((ipa - VPHONE_SEP_MBOX_BASE) == 0x18ULL && (val & 0x10U)) vphone_sep_repulse_irq(vphone_hv_g_sep); }
@@ -364,6 +544,7 @@ void vphone_hv_mmio_init_dfu_blks(void) {
 }
 
 void vphone_hv_mmio_reset(void) {
+    pthread_mutex_lock(&g_ane.lock); g_ane.r_cnt = g_ane.w_cnt = 0; memset(g_ane.regs, 0, sizeof(g_ane.regs)); pthread_mutex_unlock(&g_ane.lock);
     vphone_hv_mmio_join_sep_boot();
     vphone_simple_blk_destroy(&vphone_hv_g_sblk_root);
     vphone_simple_blk_destroy(&vphone_hv_g_sblk_util);

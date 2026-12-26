@@ -396,6 +396,34 @@ void vphone_dt_set_prop(vphone_dt_node_t *node, const char *name, const void *va
     set_prop_bytes(p, val, len, false);
 }
 
+vphone_dt_node_t *vphone_dt_add_child(vphone_dt_node_t *parent, const char *name) {
+    if (!parent || !name) return NULL;
+    vphone_dt_node_t *nc = realloc(parent->children, (parent->nchildren + 1U) * sizeof(vphone_dt_node_t));
+    if (!nc) return NULL;
+    parent->children = nc;
+    vphone_dt_node_t *n = &parent->children[parent->nchildren++];
+    memset(n, 0, sizeof(*n));
+    vphone_dt_set_prop(n, "name", name, (uint32_t)strlen(name) + 1U);
+    return n;
+}
+
+uint32_t vphone_dt_max_phandle(const vphone_dt_node_t *node) {
+    if (!node) return 0U;
+    uint32_t best = 0U;
+    for (uint32_t i = 0; i < node->nprops; i++) {
+        if (!strcmp(node->props[i].name, "AAPL,phandle") && node->props[i].len == 4U && node->props[i].val) {
+            uint32_t v = 0U;
+            memcpy(&v, node->props[i].val, 4U);
+            if (v > best) best = v;
+        }
+    }
+    for (uint32_t i = 0; i < node->nchildren; i++) {
+        uint32_t v = vphone_dt_max_phandle(&node->children[i]);
+        if (v > best) best = v;
+    }
+    return best;
+}
+
 uint32_t vphone_dt_prop_len(const vphone_dt_node_t *node, const char *name) {
     if (!node || !name) return 0;
     for (uint32_t i = 0; i < node->nprops; i++)
