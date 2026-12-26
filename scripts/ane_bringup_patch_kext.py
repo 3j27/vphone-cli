@@ -346,6 +346,29 @@ PATCHES = [
         0x15d840, 0xf85803a8, 0xf940e3e8, "program preProcess (0x15ba6c)",
         "Load the local operation value from sp+0x1c0 instead of x29-0x80 (same address).",
     ),
+
+    # --- firmware command channel exhaustion (enqueueFirmwareCommand) -----
+    # The firmware stub completes commands synchronously through the patched
+    # wait helper, so the ANECommandChannel message enqueued here is never
+    # delivered by a firmware ack.  After eight commands its submission limit
+    # fills and it stops processing.  Return success without enqueueing.
+    Patch(
+        0x64a58, 0xd503237f, 0x52800000, "enqueueFirmwareCommand (0x64a54)",
+        "Return w0=0 from the command enqueue entry instead of building an ANECommandChannel message.",
+    ),
+    Patch(
+        0x64a5c, 0xd10203ff, 0xd65f03c0, "enqueueFirmwareCommand (0x64a54)",
+        "Return immediately after setting success.",
+    ),
+
+    # --- program creation cap (ANE_DoProgramCreate 0xd0720) ----------------
+    # A failed program load can leave its ANEProgramResource counted until the
+    # process exits.  Bypass the totalPrograms cap check so repeated load
+    # attempts cannot fail with ANE program-resource exhaustion.
+    Patch(
+        0xd0b38, 0x540001e2, 0xd503201f, "ANE_DoProgramCreate (0xd0720)",
+        "Replace the b.hs max-program cap branch with nop so program creation does not stop at the controller limit.",
+    ),
 ]
 
 
